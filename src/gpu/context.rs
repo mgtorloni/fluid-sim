@@ -2,6 +2,7 @@ use crate::constants::SimulationParams;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use wgpu::{self, util::DeviceExt};
+use wgpu_profiler::{GpuProfiler, GpuProfilerSettings, Scope};
 use wgpu_sort;
 use winit::window::Window;
 
@@ -18,6 +19,7 @@ pub struct GpuContext {
     pub pipelines: Pipelines,
     pub constants_buffer: wgpu::Buffer,
     pub lookups_buffer: wgpu::Buffer,
+    pub profiler: GpuProfiler,
     pub predicted_pos_buffer: wgpu::Buffer,
     pub sorter: wgpu_sort::GPUSorter,
     pub sort_buffers: wgpu_sort::SortBuffers,
@@ -49,7 +51,11 @@ impl GpuContext {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("GPU Device"),
-                required_features: wgpu::Features::VERTEX_WRITABLE_STORAGE,
+                required_features: wgpu::Features::VERTEX_WRITABLE_STORAGE
+                // The timing features are necessary for profiling.
+                    | wgpu::Features::TIMESTAMP_QUERY
+                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES,
                 ..Default::default()
             })
             .await
@@ -130,6 +136,7 @@ impl GpuContext {
             surface_format,
             egui_wgpu::RendererOptions::default(),
         );
+        let profiler = GpuProfiler::new(&device, GpuProfilerSettings::default()).unwrap();
         Self {
             surface,
             device,
@@ -145,6 +152,7 @@ impl GpuContext {
             egui_ctx,
             egui_state,
             egui_renderer,
+            profiler,
         }
     }
 
@@ -166,6 +174,19 @@ impl GpuContext {
         }
     }
 
+    fn add_pipeline(
+        &self,
+        scope: &mut Scope<'_, wgpu::CommandEncoder>,
+        pipeline: &wgpu::ComputePipeline,
+        label: &str,
+        workgroup_count: u32,
+    ) {
+        let mut compute_pass = scope.scoped_compute_pass(label);
+        compute_pass.set_pipeline(pipeline);
+        compute_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
+        compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
+    }
+
     pub fn compute(&mut self, num_particles: u32) {
         // Frame pipeline (each pass reads the previous one's output):
         // hash    -> assign cell id to each particle
@@ -181,20 +202,19 @@ impl GpuContext {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Compute Encoder"),
             });
+        let mut scope = self.profiler.scope("Compute", &mut encoder);
         let workgroup_count = (num_particles as f32 / 128.0).ceil() as u32;
 
-        {
-            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Assign Cells Pass"),
-                ..Default::default()
-            });
-            compute_pass.set_pipeline(&self.pipelines.hash);
-            compute_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
-            compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
-        }
+        self.add_pipeline(
+            &mut scope,
+            &self.pipelines.hash,
+            "assign cells",
+            workgroup_count,
+        );
 
+        // Sorting is not profiled.
         self.sorter
-            .sort(&mut encoder, &self.queue, &self.sort_buffers, None);
+            .sort(&mut scope, &self.queue, &self.sort_buffers, None);
 
         // Zero stale (start, end) ranges from last frame. build_lookups only
         // writes cells that contain a particle this frame, so cells that just
@@ -205,51 +225,41 @@ impl GpuContext {
         // near the query point, double-counting it. The error is invisible
         // visually, but to the extent of keeping the simulation as accurate as possible I think it is
         // worth keeping it.
-        encoder.clear_buffer(&self.lookups_buffer, 0, None);
+        scope.clear_buffer(&self.lookups_buffer, 0, None);
 
-        {
-            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Calculate Lookups Pass"),
-                ..Default::default()
-            });
-            compute_pass.set_pipeline(&self.pipelines.lookups);
-            compute_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
-            compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
-        }
-        {
-            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Density Compute Pass"),
-                ..Default::default()
-            });
-            compute_pass.set_pipeline(&self.pipelines.density);
-            compute_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
-            compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
-        }
+        self.add_pipeline(
+            &mut scope,
+            &self.pipelines.lookups,
+            "lookups",
+            workgroup_count,
+        );
 
-        {
-            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Forces Compute Pass"),
-                ..Default::default()
-            });
-            compute_pass.set_pipeline(&self.pipelines.forces);
-            compute_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
-            compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
-        }
+        self.add_pipeline(
+            &mut scope,
+            &self.pipelines.density,
+            "density",
+            workgroup_count,
+        );
 
-        {
-            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("Physics Compute Pass"),
-                timestamp_writes: None,
-            });
+        self.add_pipeline(
+            &mut scope,
+            &self.pipelines.forces,
+            "forces",
+            workgroup_count,
+        );
 
-            compute_pass.set_pipeline(&self.pipelines.physics);
-            compute_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
-            let workgroup_count = (num_particles as f32 / 128.0).ceil() as u32;
-            compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
-        }
+        self.add_pipeline(
+            &mut scope,
+            &self.pipelines.physics,
+            "physics",
+            workgroup_count,
+        );
+        drop(scope);
 
+        self.profiler.resolve_queries(&mut encoder);
         self.queue.submit(std::iter::once(encoder.finish()));
     }
+
     pub fn render(
         &mut self,
         window: &Window,

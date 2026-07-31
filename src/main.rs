@@ -1,5 +1,6 @@
 mod constants;
 mod gpu;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::constants::SimulationParams;
@@ -35,6 +36,26 @@ impl Default for App {
             params: SimulationParams::default(),
             attract_held: false,
             repel_held: false,
+        }
+    }
+}
+
+impl App {
+    fn save_profiling(&mut self) {
+        if let Some(gpu) = &mut self.gpu_context {
+            let profiler = &mut gpu.profiler;
+            profiler.end_frame().unwrap();
+            gpu.device.poll(wgpu::PollType::Poll).unwrap();
+
+            if let Some(profiling_data) =
+                profiler.process_finished_frame(gpu.queue.get_timestamp_period())
+            {
+                wgpu_profiler::chrometrace::write_chrometrace(
+                    Path::new("profiletrace.json"),
+                    &profiling_data,
+                )
+                .unwrap();
+            }
         }
     }
 }
@@ -76,6 +97,7 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
+                self.save_profiling();
                 event_loop.exit();
             }
             WindowEvent::MouseInput { state, button, .. } => {
