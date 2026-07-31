@@ -23,6 +23,7 @@ pub struct App {
     params: SimulationParams,
     attract_held: bool,
     repel_held: bool,
+    num_remaining_frames: u32,
 }
 
 impl Default for App {
@@ -36,6 +37,7 @@ impl Default for App {
             params: SimulationParams::default(),
             attract_held: false,
             repel_held: false,
+            num_remaining_frames: 100,
         }
     }
 }
@@ -119,6 +121,11 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.num_remaining_frames == 0 {
+                    self.save_profiling();
+                    event_loop.exit();
+                }
+                self.num_remaining_frames -= 1;
                 let now = std::time::Instant::now();
                 let delta_time = (now - self.last_frame_time).as_secs_f32();
                 self.last_frame_time = now;
