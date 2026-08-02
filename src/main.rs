@@ -21,6 +21,7 @@ pub struct App {
     last_frame_time: std::time::Instant,
     frame_rate: u32,
     params: SimulationParams,
+    last_params: SimulationParams,
     attract_held: bool,
     repel_held: bool,
     num_remaining_frames: u32,
@@ -35,6 +36,7 @@ impl Default for App {
             last_frame_time: std::time::Instant::now(),
             frame_rate: 0,
             params: SimulationParams::default(),
+            last_params: SimulationParams::zero(),
             attract_held: false,
             repel_held: false,
             num_remaining_frames: 1000,
@@ -154,9 +156,12 @@ impl ApplicationHandler for App {
 
                     let step_dt = 1.0 / 200.0;
                     let mut substeps = 0;
-                    while delta_time > 0.0 {
-                        self.params.dt = step_dt;
+                    self.params.dt = step_dt;
+                    if self.last_params != self.params {
                         gpu.update_params(&self.params);
+                        self.last_params = self.params;
+                    }
+                    while delta_time > 0.0 {
                         gpu.compute(self.params.no_particles);
                         delta_time -= step_dt;
                         substeps += 1;

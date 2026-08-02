@@ -38,7 +38,6 @@ fn spiky_kernel_gradient(pos: vec2<f32>, pos_other: vec2<f32>) -> vec2<f32> {
 
     let delta = pos - pos_other;
     let r = dot(delta, delta); // magnitude of the vector pointing at particle i
-    let norm_coeff = -10.0 / (PI * pow(constants.influence_radius, 5)); // -45.0 / (PI * INFLUENCE_RADIUS.powi(6)) for 3D
 
     if r < 0.00001 * 0.00001 {
         // particles can be in the same position in which case send them in random direction
@@ -46,12 +45,12 @@ fn spiky_kernel_gradient(pos: vec2<f32>, pos_other: vec2<f32>) -> vec2<f32> {
 
         let random_dir = vec2(cos(theta), sin(theta));
 
-        return norm_coeff * pow(constants.influence_radius, 2) * random_dir;
+        return constants.norm_coeff_spiky * pow(constants.influence_radius, 2) * random_dir;
     }
     if r <= constants.influence_radius * constants.influence_radius {
         let r_sqrt = sqrt(r);
         let r_hat = delta / r_sqrt;
-        return norm_coeff * (pow(constants.influence_radius - r_sqrt, 2)) * r_hat;
+        return constants.norm_coeff_spiky * (pow(constants.influence_radius - r_sqrt, 2)) * r_hat;
     } else {
         return vec2(0.0, 0.0);
     }
@@ -63,9 +62,8 @@ fn poly_kernel(pos: vec2<f32>, pos_other: vec2<f32>) -> f32 {
     // 0 if r>h
     let delta = pos - pos_other;
     let r = dot(delta, delta); // magnitude of the vector pointing at particle i
-    let norm_coeff = 4.0 / (PI * pow(constants.influence_radius, 8)); // 315.0 / (64.0 * PI * INFLUENCE_RADIUS.powi(9)) for 3D
     if r <= constants.influence_radius * constants.influence_radius {
-        return norm_coeff * pow((pow(constants.influence_radius, 2) - r), 3);
+        return constants.norm_coeff_poly * pow((pow(constants.influence_radius, 2) - r), 3);
     } else {
         return 0.0;
     }

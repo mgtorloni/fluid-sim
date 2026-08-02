@@ -4,7 +4,7 @@ use std::f32::consts;
 pub const NO_PARTICLES: u32 = 100000;
 
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable, PartialEq)]
 pub struct SimulationParams {
     pub width: f32,                  //offset 0
     pub height: f32,                 //offset 4
@@ -57,6 +57,28 @@ impl Default for SimulationParams {
     }
 }
 impl SimulationParams {
+    pub fn zero() -> Self {
+        Self {
+            width: 1700.0,
+            height: 1000.0,
+            no_particles: NO_PARTICLES,
+            max_vel: 500.0,
+            radius: 2.0,
+            mass: 1.0,
+            rest_density: 0.09,
+            dt: 1.0,
+            gravity: [0.0, 0.0],
+            gas_constant: 120000.0,
+            influence_radius: 0.0,
+            cell_size: 4.0,
+            damping: 0.3,
+            mouse_pos: [0.0, 0.0],
+            mouse_strength: 0.0,
+            mouse_influence_radius: 70.0,
+            norm_coeff_spiky: 0.0,
+            norm_coeff_poly: 0.0,
+        }
+    }
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new("sim_params_grid")
             .num_columns(2)
