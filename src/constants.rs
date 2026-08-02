@@ -1,4 +1,5 @@
 use bytemuck::{Pod, Zeroable};
+use std::f32::consts;
 
 pub const NO_PARTICLES: u32 = 100000;
 
@@ -21,7 +22,8 @@ pub struct SimulationParams {
     pub mouse_pos: [f32; 2],         //offset 56 (vec2 align 8, 56%8==0)
     pub mouse_strength: f32,         //offset 64 (signed: <0 repel, >0 attract, ==0 none)
     pub mouse_influence_radius: f32, //offset 68
-    pub _padding: [f32; 2],          //offset 72
+    pub norm_coeff_spiky: f32,       //offset 72
+    pub norm_coeff_poly: f32,        //offset 76
                                      // https://www.w3.org/TR/WGSL/#address-space-layout-constraints
                                      // because this is going to be a uniform buffer
                                      // i.e. roundUp(16, AlignOf(S))
@@ -31,6 +33,7 @@ pub struct SimulationParams {
 }
 impl Default for SimulationParams {
     fn default() -> Self {
+        const INFLUENCE_RADIUS: f32 = 4.0;
         Self {
             width: 1700.0,
             height: 1000.0,
@@ -42,13 +45,14 @@ impl Default for SimulationParams {
             dt: 1.0,
             gravity: [0.0, 450.0],
             gas_constant: 120000.0,
-            influence_radius: 4.0,
+            influence_radius: INFLUENCE_RADIUS,
             cell_size: 4.0,
             damping: 0.3,
             mouse_pos: [0.0, 0.0],
             mouse_strength: 0.0,
             mouse_influence_radius: 70.0,
-            _padding: [0.0; 2],
+            norm_coeff_spiky: -10.0 / (consts::PI * f32::powi(INFLUENCE_RADIUS, 5)), // -45.0 / (PI * INFLUENCE_RADIUS.powi(6)) for 3D,
+            norm_coeff_poly: 4.0 / (consts::PI * f32::powi(INFLUENCE_RADIUS, 8)), // 315.0 / (64.0 * PI * INFLUENCE_RADIUS.powi(9))
         }
     }
 }

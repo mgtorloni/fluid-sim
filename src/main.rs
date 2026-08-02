@@ -37,7 +37,7 @@ impl Default for App {
             params: SimulationParams::default(),
             attract_held: false,
             repel_held: false,
-            num_remaining_frames: 100,
+            num_remaining_frames: 1000,
         }
     }
 }
@@ -47,7 +47,12 @@ impl App {
         if let Some(gpu) = &mut self.gpu_context {
             let profiler = &mut gpu.profiler;
             profiler.end_frame().unwrap();
-            gpu.device.poll(wgpu::PollType::Poll).unwrap();
+            gpu.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                })
+                .unwrap();
 
             if let Some(profiling_data) =
                 profiler.process_finished_frame(gpu.queue.get_timestamp_period())
@@ -57,6 +62,8 @@ impl App {
                     &profiling_data,
                 )
                 .unwrap();
+            } else {
+                println!("No data available");
             }
         }
     }
@@ -124,6 +131,7 @@ impl ApplicationHandler for App {
                 if self.num_remaining_frames == 0 {
                     self.save_profiling();
                     event_loop.exit();
+                    return;
                 }
                 self.num_remaining_frames -= 1;
                 let now = std::time::Instant::now();

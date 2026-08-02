@@ -18,7 +18,8 @@ struct Constants {
     mouse_pos: vec2<f32>,
     mouse_strength: f32,
     mouse_influence_radius: f32,
-    _padding: vec2<f32>,
+    norm_coeff_spiky: f32,
+    norm_coeff_poly: f32,
 }
 
 struct Particle {

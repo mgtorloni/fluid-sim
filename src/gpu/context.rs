@@ -53,9 +53,9 @@ impl GpuContext {
                 label: Some("GPU Device"),
                 required_features: wgpu::Features::VERTEX_WRITABLE_STORAGE
                 // The timing features are necessary for profiling.
-                    | wgpu::Features::TIMESTAMP_QUERY
-                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
-                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES,
+                    | wgpu::Features::TIMESTAMP_QUERY,
+                // | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+                // | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES,
                 ..Default::default()
             })
             .await
