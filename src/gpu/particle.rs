@@ -1,6 +1,14 @@
 use crate::constants::SimulationParams;
 use bytemuck::{Pod, Zeroable};
 
+pub struct Particles {
+    pub positions: wgpu::Buffer,
+    pub velocities: wgpu::Buffer,
+    pub forces: wgpu::Buffer,
+    pub densities: wgpu::Buffer,
+    pub pressures: wgpu::Buffer,
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct GpuParticle {

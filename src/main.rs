@@ -1,5 +1,6 @@
 mod constants;
 mod gpu;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::constants::SimulationParams;
@@ -20,8 +21,10 @@ pub struct App {
     last_frame_time: std::time::Instant,
     frame_rate: u32,
     params: SimulationParams,
+    last_params: SimulationParams,
     attract_held: bool,
     repel_held: bool,
+    num_remaining_frames: u32,
 }
 
 impl Default for App {
@@ -33,8 +36,37 @@ impl Default for App {
             last_frame_time: std::time::Instant::now(),
             frame_rate: 0,
             params: SimulationParams::default(),
+            last_params: SimulationParams::zero(),
             attract_held: false,
             repel_held: false,
+            num_remaining_frames: 5000,
+        }
+    }
+}
+
+impl App {
+    fn save_profiling(&mut self) {
+        if let Some(gpu) = &mut self.gpu_context {
+            let profiler = &mut gpu.profiler;
+            profiler.end_frame().unwrap();
+            gpu.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                })
+                .unwrap();
+
+            if let Some(profiling_data) =
+                profiler.process_finished_frame(gpu.queue.get_timestamp_period())
+            {
+                wgpu_profiler::chrometrace::write_chrometrace(
+                    Path::new("profiletrace.json"),
+                    &profiling_data,
+                )
+                .unwrap();
+            } else {
+                println!("No data available");
+            }
         }
     }
 }
@@ -76,6 +108,7 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => {
+                self.save_profiling();
                 event_loop.exit();
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -97,8 +130,14 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.num_remaining_frames == 0 {
+                    self.save_profiling();
+                    event_loop.exit();
+                    return;
+                }
+                self.num_remaining_frames -= 1;
                 let now = std::time::Instant::now();
-                let delta_time = (now - self.last_frame_time).as_secs_f32();
+                let mut delta_time = (now - self.last_frame_time).as_secs_f32();
                 self.last_frame_time = now;
                 if let (Some(gpu), Some(window)) = (&mut self.gpu_context, self.window.as_ref()) {
                     self.params.mouse_strength = 0.0;
@@ -115,17 +154,16 @@ impl ApplicationHandler for App {
                         }
                     }
 
-                    let mut time_to_simulate = delta_time.min(0.1);
-
-                    let max_step_dt = 1.0 / 120.0;
-                    let max_substeps = 1;
+                    let step_dt = 1.0 / 200.0;
                     let mut substeps = 0;
-                    while time_to_simulate > 0.0 && substeps < max_substeps {
-                        let step_dt = time_to_simulate.min(max_step_dt);
-                        self.params.dt = step_dt;
+                    self.params.dt = step_dt;
+                    if self.last_params != self.params {
                         gpu.update_params(&self.params);
+                        self.last_params = self.params;
+                    }
+                    while delta_time > 0.0 {
                         gpu.compute(self.params.no_particles);
-                        time_to_simulate -= step_dt;
+                        delta_time -= step_dt;
                         substeps += 1;
                     }
 
