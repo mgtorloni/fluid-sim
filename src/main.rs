@@ -39,7 +39,7 @@ impl Default for App {
             last_params: SimulationParams::zero(),
             attract_held: false,
             repel_held: false,
-            num_remaining_frames: 1000,
+            num_remaining_frames: 5000,
         }
     }
 }

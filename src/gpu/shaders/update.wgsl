@@ -12,22 +12,32 @@ fn random_f32() -> f32 {
     return f32(rand_state) / 4294967295.0;
 }
 
-@group(0) @binding(0) 
-var<storage, read_write> particles: array<Particle>;
-@group(0) @binding(1) 
+@group(0) @binding(0)
 var<uniform> constants: Constants;
 
-@group(0) @binding(2) 
+@group(0) @binding(1)
 var<storage, read_write> cells_ids: array<u32>;
 
-@group(0) @binding(3) 
+@group(0) @binding(2)
 var<storage, read_write> particle_ids: array<u32>;
 
-@group(0) @binding(4)
+@group(0) @binding(3)
 var<storage, read_write> lookups: array<Lookup>;
 
-@group(0) @binding(5)
+@group(0) @binding(4)
 var<storage, read_write> predicted_pos: array<vec2<f32>>;
+
+@group(0) @binding(5)
+var<storage, read_write> positions: array<vec2f>;
+
+@group(0) @binding(6)
+var<storage, read_write> velocities: array<vec2f>;
+@group(0) @binding(7)
+var<storage, read_write> forces: array<vec2f>;
+@group(0) @binding(8)
+var<storage, read_write> densities: array<f32>;
+@group(0) @binding(9)
+var<storage, read_write> pressures: array<f32>;
 
 var<private> rand_state: u32;
 
@@ -81,17 +91,20 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
 fn neighbours() -> array<vec2<i32>, NEIGHBOUR_CELL_COUNT> {
     return array<vec2<i32>, NEIGHBOUR_CELL_COUNT>(
-        vec2<i32>(-1, -1), vec2<i32>(0, -1), vec2<i32>(1, -1),
-        vec2<i32>(-1, 0), vec2<i32>(0, 0), vec2<i32>(1, 0),
-        vec2<i32>(-1, 1), vec2<i32>(0, 1), vec2<i32>(1, 1)
-    );
+            vec2<i32>(-1, -1),
+            vec2<i32>(0, -1),
+            vec2<i32>(1, -1),
+            vec2<i32>(-1, 0),
+            vec2<i32>(0, 0),
+            vec2<i32>(1, 0),
+            vec2<i32>(-1, 1),
+            vec2<i32>(0, 1),
+            vec2<i32>(1, 1),
+        );
 }
 
 fn grid_coord(pos: vec2<f32>) -> vec2<u32> {
-    return vec2(
-        u32(floor(pos.x / constants.cell_size)),
-        u32(floor(pos.y / constants.cell_size))
-    );
+    return vec2(u32(floor(pos.x / constants.cell_size)), u32(floor(pos.y / constants.cell_size)));
 }
 
 fn hash(grid_coord: vec2<u32>) -> u32 {
@@ -114,34 +127,32 @@ fn calculate_pressure_density(@builtin(global_invocation_id) global_id: vec3<u32
     if index >= constants.no_particles {
         return;
     }
-    particles[index].density = 0.0;
+    densities[index] = 0.0;
     let grid_width = floor(constants.width / constants.cell_size);
     let grid_height = floor(constants.height / constants.cell_size);
 
     let my_predicted_pos = predicted_pos[index];
     let grid_coord = grid_coord(my_predicted_pos);
     let grid_neighbours = neighbours();
-    for (var i: u32 = 0u; i < NEIGHBOUR_CELL_COUNT; i += 1u) {
+    for(var i: u32 = 0u; i < NEIGHBOUR_CELL_COUNT; i += 1u) {
         let offset = grid_neighbours[i];
         let neighbour_x = i32(grid_coord.x) + offset.x;
         let neighbour_y = i32(grid_coord.y) + offset.y;
-        if neighbour_x >= 0
-            && neighbour_x < i32(grid_width)
-            && neighbour_y >= 0
+        if neighbour_x >= 0 && neighbour_x < i32(grid_width) && neighbour_y >= 0
             && neighbour_y < i32(grid_height) {
             let cell_key = hash(vec2(u32(neighbour_x), u32(neighbour_y)));
             let start_index = lookups[cell_key].start_index;
             let end_index = lookups[cell_key].end_index;
-            for (var j: u32 = start_index; j < end_index; j += 1u) {
+            for(var j: u32 = start_index; j < end_index; j += 1u) {
                 let particle_idx = particle_ids[j];
-                particles[index].density += calculate_density(
-                    my_predicted_pos,
-                    predicted_pos[particle_idx]
-                );
+                densities[index] += calculate_density(
+                        my_predicted_pos,
+                        predicted_pos[particle_idx],
+                    );
             }
         }
     }
-    particles[index].pressure = calculate_pressure(particles[index].density);
+    pressures[index] = calculate_pressure(densities[index]);
 }
 fn calculate_pressure_vector(
     pos: vec2<f32>,
@@ -150,7 +161,6 @@ fn calculate_pressure_vector(
     pressure_other: f32,
     density_other: f32,
 ) -> vec2<f32> {
-
     let grad_spiky = spiky_kernel_gradient(pos, pos_other);
     return constants.mass * ((pressure + pressure_other) / (2.0 * density_other)) * grad_spiky;
 }
@@ -166,39 +176,37 @@ fn calculate_pressure_force(@builtin(global_invocation_id) global_id: vec3<u32>)
     let grid_height = floor(constants.height / constants.cell_size);
 
     let my_predicted_pos = predicted_pos[index];
-    let my_pressure = particles[index].pressure;
-    let my_density = particles[index].density;
+    let my_pressure = pressures[index];
+    let my_density = densities[index];
     var force = vec2<f32>(0.0, 0.0);
     let grid_coord = grid_coord(my_predicted_pos);
     let grid_neighbours = neighbours();
-    for (var i: u32 = 0u; i < NEIGHBOUR_CELL_COUNT; i += 1u) {
+    for(var i: u32 = 0u; i < NEIGHBOUR_CELL_COUNT; i += 1u) {
         let offset = grid_neighbours[i];
         let neighbour_x = i32(grid_coord.x) + offset.x;
         let neighbour_y = i32(grid_coord.y) + offset.y;
-        if neighbour_x >= 0
-            && neighbour_x < i32(grid_width)
-            && neighbour_y >= 0
+        if neighbour_x >= 0 && neighbour_x < i32(grid_width) && neighbour_y >= 0
             && neighbour_y < i32(grid_height) {
             let cell_key = hash(vec2(u32(neighbour_x), u32(neighbour_y)));
             let start_index = lookups[cell_key].start_index;
             let end_index = lookups[cell_key].end_index;
-            for (var j: u32 = start_index; j < end_index; j += 1u) {
+            for(var j: u32 = start_index; j < end_index; j += 1u) {
                 let particle_idx = particle_ids[j];
                 if index == particle_idx {
                     continue;
                 }
                 force -= calculate_pressure_vector(
-                    my_predicted_pos,
-                    predicted_pos[particle_idx],
-                    my_pressure,
-                    particles[particle_idx].pressure,
-                    particles[particle_idx].density
-                );
+                        my_predicted_pos,
+                        predicted_pos[particle_idx],
+                        my_pressure,
+                        pressures[particle_idx],
+                        densities[particle_idx],
+                    );
             }
         }
     }
     force += my_density * constants.gravity;
-    particles[index].force = force;
+    forces[index] = force;
 }
 
 fn mouse_delta_vel(particle_pos: vec2<f32>) -> vec2<f32> {
@@ -212,7 +220,11 @@ fn mouse_delta_vel(particle_pos: vec2<f32>) -> vec2<f32> {
     // attract: delta points toward mouse, factor grows with dist
     // repel:   delta points away from mouse, factor shrinks with dist
     let attract = strength > 0.0;
-    let delta = select(particle_pos - constants.mouse_pos, constants.mouse_pos - particle_pos, attract);
+    let delta = select(
+            particle_pos - constants.mouse_pos,
+            constants.mouse_pos - particle_pos,
+            attract,
+        );
     let dist = length(delta);
     if dist >= radius || dist <= 0.0001 {
         return vec2<f32>(0.0, 0.0);
@@ -223,45 +235,45 @@ fn mouse_delta_vel(particle_pos: vec2<f32>) -> vec2<f32> {
 }
 
 fn integrate(index: u32) {
-    let acceleration = particles[index].force / particles[index].density;
-    let velocity_old = particles[index].vel;
+    let acceleration = forces[index] / densities[index];
+    let velocity_old = velocities[index];
 
-    particles[index].vel += acceleration * constants.dt;
-    particles[index].vel += mouse_delta_vel(particles[index].pos);
-    let velocity_length = length(particles[index].vel);
+    velocities[index] += acceleration * constants.dt;
+    velocities[index] += mouse_delta_vel(positions[index]);
+    let velocity_length = length(velocities[index]);
 
     // Limit velocity so they don't blow up when coming too close to eachother. 
     // TODO: maybe we need a better solution for this.
     if velocity_length * velocity_length > constants.max_vel * constants.max_vel {
-        particles[index].vel = (particles[index].vel / velocity_length) * constants.max_vel;
+        velocities[index] = (velocities[index] / velocity_length) * constants.max_vel;
     }
 
     // Density and force kernels read predicted_pos (= pos + vel*dt) rather
     // than pos. Using the projected next step positions stabilizes the sim
     // against pressure instabilities at large timesteps. This was borrowed from Muller's paper.
-    particles[index].pos += (particles[index].vel + velocity_old) * 0.5 * constants.dt;
+    positions[index] += (velocities[index] + velocity_old) * 0.5 * constants.dt;
     boundaries(index);
-    predicted_pos[index] = particles[index].pos + particles[index].vel * constants.dt;
+    predicted_pos[index] = positions[index] + velocities[index] * constants.dt;
 }
 
 fn boundaries(index: u32) {
-    if constants.width - constants.radius < particles[index].pos.x {
-        particles[index].pos.x = constants.width - constants.radius;
-        particles[index].vel.x *= -constants.damping;
+    if constants.width - constants.radius < positions[index].x {
+        positions[index].x = constants.width - constants.radius;
+        velocities[index].x *= -constants.damping;
     }
 
-    if constants.height - constants.radius < particles[index].pos.y {
-        particles[index].pos.y = constants.height - constants.radius;
-        particles[index].vel.y *= -constants.damping;
+    if constants.height - constants.radius < positions[index].y {
+        positions[index].y = constants.height - constants.radius;
+        velocities[index].y *= -constants.damping;
     }
 
-    if particles[index].pos.x < constants.radius {
-        particles[index].pos.x = constants.radius;
-        particles[index].vel.x *= -constants.damping;
+    if positions[index].x < constants.radius {
+        positions[index].x = constants.radius;
+        velocities[index].x *= -constants.damping;
     }
 
-    if particles[index].pos.y < constants.radius {
-        particles[index].pos.y = constants.radius;
-        particles[index].vel.y *= -constants.damping;
+    if positions[index].y < constants.radius {
+        positions[index].y = constants.radius;
+        velocities[index].y *= -constants.damping;
     }
 }

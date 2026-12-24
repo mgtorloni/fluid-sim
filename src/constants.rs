@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use std::f32::consts;
 
-pub const NO_PARTICLES: u32 = 100000;
+pub const NO_PARTICLES: u32 = 140000;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, PartialEq)]

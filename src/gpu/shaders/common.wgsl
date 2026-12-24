@@ -22,14 +22,6 @@ struct Constants {
     norm_coeff_poly: f32,
 }
 
-struct Particle {
-    pos: vec2<f32>,
-    vel: vec2<f32>,
-    force: vec2<f32>,
-    density: f32,
-    pressure: f32,
-}
-
 struct Lookup {
     start_index: u32,
     end_index: u32,

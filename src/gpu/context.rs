@@ -1,4 +1,5 @@
 use crate::constants::SimulationParams;
+use crate::gpu::particle::Particles;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use wgpu::{self, util::DeviceExt};
@@ -48,6 +49,8 @@ impl GpuContext {
         println!("Using GPU: {:?}", adapter.get_info().name);
         println!("Using Backend: {:?}", adapter.get_info().backend);
 
+        let mut limits = wgpu::Limits::default();
+        limits.max_storage_buffers_per_shader_stage = 12;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("GPU Device"),
@@ -56,6 +59,7 @@ impl GpuContext {
                     | wgpu::Features::TIMESTAMP_QUERY,
                 // | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
                 // | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES,
+                required_limits: limits,
                 ..Default::default()
             })
             .await
@@ -83,11 +87,39 @@ impl GpuContext {
         surface.configure(&device, &config);
 
         let initial_particles = GpuParticle::spawn_particles(&params, config.width, config.height);
-        let particle_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&initial_particles),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        let positions: Vec<[f32; 2]> = initial_particles.iter().map(|p| p.pos).collect();
+        let velocities: Vec<[f32; 2]> = initial_particles.iter().map(|p| p.vel).collect();
+        let forces: Vec<[f32; 2]> = initial_particles.iter().map(|p| p.force).collect();
+        let densities: Vec<f32> = initial_particles.iter().map(|p| p.density).collect();
+        let pressures: Vec<f32> = initial_particles.iter().map(|p| p.pressure).collect();
+
+        let particle_buffers = Particles {
+            positions: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("positions"),
+                contents: bytemuck::cast_slice(&positions),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+            velocities: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("velocities"),
+                contents: bytemuck::cast_slice(&velocities),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+            forces: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("forces"),
+                contents: bytemuck::cast_slice(&forces),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+            densities: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("densities"),
+                contents: bytemuck::cast_slice(&densities),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+            pressures: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("pressures"),
+                contents: bytemuck::cast_slice(&pressures),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            }),
+        };
         let initial_predicted_pos: Vec<[f32; 2]> =
             initial_particles.iter().map(|p| p.pos).collect();
         let predicted_pos_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -115,7 +147,7 @@ impl GpuContext {
         let pipelines = Pipelines::new(
             &device,
             surface_format,
-            &particle_buffer,
+            particle_buffers,
             &constants_buffer,
             &sort_buffers,
             &lookups_buffer,
